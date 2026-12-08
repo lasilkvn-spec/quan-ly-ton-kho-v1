@@ -906,6 +906,8 @@ let lotRoundNotes=[];
 const KOL_VN_CH=['KOL_IG','KOL_TT'];
 const KOL_THAI_CH=['KOL_IG_THAI','KOL_TT_THAI','KOLThai'];
 const KOL_CH=['KOL VN','KOL Thái',...KOL_VN_CH,...KOL_THAI_CH];
+// [MỚI] kênh thuộc Thái Lan (gồm cả KOL Thái tách theo nền tảng KOL_IG_THAI / KOL_TT_THAI)
+function isThaiCh(ch){return ch==='Thái'||ch==='KOL Thái'||KOL_THAI_CH.includes(ch);}
 const NO_REVENUE_NOTE='[KHÔNG DOANH SỐ]';
 let selected=new Set();
 const p2=n=>String(n).padStart(2,'0');
@@ -1305,7 +1307,7 @@ function nextCustCode(prefix){
   return prefix+(max+1);
 }
 function custCodePrefixFor(channel){
-  if(channel==='Thái'||channel==='KOL Thái')return 'W';
+  if(isThaiCh(channel))return 'W';
   if(channel==='Quốc tế')return 'BT';
   return '';
 }
@@ -2124,7 +2126,7 @@ function orderCard(g,actions,emphTime){
   const items=g.map(r=>`${escapeHtml(r.product_name)} × <b>${r.quantity}</b>`).join(' · ');
   const isKol=KOL_CH.includes(o.channel);
   const avail=g.every(r=>stockOne(r.product_code)>=r.quantity);
-  const isThaiIntl=['Thái','KOL Thái','Quốc tế'].includes(o.channel);
+  const isThaiIntl=isThaiCh(o.channel)||o.channel==='Quốc tế';
   let btns='';
   if(actions){
     if(o.status==='Chờ chốt'){
@@ -2769,7 +2771,7 @@ function chanLabelOf(o){
   if(sm==='GHN')return 'GHN';
   if(sm==='Grab')return 'Grab';
   const ch=(o.channel||'').trim();
-  if(ch==='Thái'||ch==='KOL Thái')return 'Thái Lan';
+  if(isThaiCh(ch))return 'Thái Lan';
   if(ch==='Quốc tế')return 'Quốc tế';
   return sm||ch||'Khác';
 }
@@ -3846,10 +3848,10 @@ function renderKol(){
   ${list.map(k=>{
     const items=k.items.map(it=>`${escapeHtml(it.product_name)} × ${it.quantity}`).join(', ');
     const posted=k.post_status==='Đã lên bài';
-    const platBadge=k.platform==='TikTok'?'🎵 TikTok':k.platform==='Instagram'?'📸 IG':'🇹🇭 Thái';
+    const platBadge=k.platform==='TikTok'?'🎵 TikTok':k.platform==='Instagram'?'📸 IG':'<span class="pill" style="background:var(--red-bg);color:var(--red-fg)">chưa chọn</span>';
     return `<tr>
       <td class="l"><div style="font-weight:600">${escapeHtml(k.kol_name||'—')}</div></td>
-      <td>${platBadge}</td>
+      <td>${platBadge}<br><button class="btn btn-sm" style="padding:2px 8px;margin-top:4px;font-size:10.5px" onclick="openEditKolCh('${k.order_code}')">✏️ Chỉnh</button></td>
       <td class="l"><input value="${escapeHtml(k.link||'')}" placeholder="@username / link..." style="font-size:11px;padding:5px 8px" onchange="setKolLink('${k.order_code}',this.value)"></td>
       <td class="l" style="font-size:12px">${items}</td>
       <td style="font-size:11px">${fmtDate(k.sent_date)}</td>
@@ -3927,6 +3929,34 @@ function markPosted(code){
 }
 function unmarkPosted(code){patchKolOrder(code,{kol_posted_date:null});}
 function setKolLink(code,v){patchKolOrder(code,{kol_social:v});}
+// [MỚI] Nút "✏️ Chỉnh" — nhân viên sửa lại KOL Việt Nam/Thái Lan + nền tảng Instagram/TikTok của 1 đơn KOL.
+// Chỉ đổi channel của đơn (KOL_IG / KOL_TT / KOL_IG_THAI / KOL_TT_THAI), KHÔNG đụng tới kho.
+function openEditKolCh(code){
+  const o=allOrders.find(x=>x.order_code===code);if(!o)return;
+  const curRegion=isThaiCh(o.channel)?'Thái':'VN';const curPlat=platOf(o.channel);
+  m_title('✏️ Chỉnh KOL — '+(o.customer_name||code));
+  document.getElementById('m-body').innerHTML=`
+    <div style="font-size:12px;color:var(--brown);margin-bottom:10px">Chỉ đổi phân loại hiển thị ở trang KOL — <b>không</b> ảnh hưởng tồn kho.</div>
+    <div class="grid2">
+      <label class="fld"><span>KOL</span><select id="ek-region">
+        <option value="VN" ${curRegion==='VN'?'selected':''}>🇻🇳 KOL Việt Nam</option>
+        <option value="Thái" ${curRegion==='Thái'?'selected':''}>🇹🇭 KOL Thái Lan</option></select></label>
+      <label class="fld"><span>Nền tảng</span><select id="ek-plat">
+        <option value="" ${curPlat==='Khác'?'selected':''} disabled>— chọn —</option>
+        <option value="Instagram" ${curPlat==='Instagram'?'selected':''}>📸 Instagram</option>
+        <option value="TikTok" ${curPlat==='TikTok'?'selected':''}>🎵 TikTok</option></select></label>
+    </div>`;
+  m_foot(`<button class="btn" onclick="closeModal()">Đóng</button><button class="btn btn-pink" onclick="saveEditKolCh('${jsq(code)}')">💾 Lưu</button>`);
+  openModal();
+}
+async function saveEditKolCh(code){
+  const region=document.getElementById('ek-region').value,plat=document.getElementById('ek-plat').value;
+  if(!plat){toast('Chọn nền tảng Instagram hoặc TikTok',true);return;}
+  const ch=regionCh(region,plat);
+  closeModal();await patchKolOrder(code,{channel:ch});
+  toast(`✓ Đã chuyển sang KOL ${region==='VN'?'Việt Nam':'Thái Lan'} · ${plat}`);
+  if(typeof renderDon==='function')renderDon();
+}
 
 /* ══════════ ORDER HÀNG — 2 tab con: Order hàng (lập kế hoạch) | Đặt NCC (tạo & theo dõi lô) ══════════ */
 let orderPageTab='plan';
@@ -6465,6 +6495,12 @@ let ngLines={ghn:[],spx:[]};
 // [MỚI] các mã đơn bị bỏ tích "xuất kho ngay" — sẽ tạo với status "Chờ xác nhận" thay vì trừ kho ngay
 let ngUnchecked={ghn:new Set(),spx:new Set()};
 const NG_LABEL={ghn:'GHN',spx:'Shopee Express'};
+// [MỚI] đoán vùng/nền tảng KOL từ tên người nhận trên tem, VD "Khánh Linh ( KOL TT )" → TikTok
+function guessKolPlat(name){const n=' '+String(name||'').toLowerCase()+' ';
+  if(/tik\s*tok|[^a-z]tt[^a-z]/.test(n))return 'TikTok';
+  if(/insta|[^a-z]ig[^a-z]/.test(n))return 'Instagram';
+  return '';}
+function guessKolRegion(name){return /thái|thai|🇹🇭/i.test(String(name||''))?'Thái':'VN';}
 async function ngoaiParse(type,input){
   const file=input.files&&input.files[0]; if(!file)return;
   const sum=document.getElementById('ng-'+type+'-summary');sum.innerHTML='<div class="setup">Đang đọc tem PDF…</div>';
@@ -6498,7 +6534,9 @@ async function ngoaiParse(type,input){
           // [MỚI] retCode/retQty = sản phẩm + SL dự kiến LẤY VỀ (hàng cũ khách trả) — chỉ dùng khi kind='doi'.
           // Trước đây đơn Đổi hàng chỉ ghi 1 sản phẩm (đọc từ tem = sản phẩm XUẤT đi cho khách), nên lúc
           // "Hàng đã về — xử lý" hệ thống lại cộng kho NHẦM đúng sản phẩm vừa gửi đi thay vì sản phẩm lấy về.
-          kind:(g.tag&&/đổi/i.test(g.tag))?'doi':'khach',khoSrc:'main',retCode:'',retQty:it.qty};
+          kind:(g.tag&&/đổi/i.test(g.tag))?'doi':(/\bKOL\b/i.test(g.name||'')?'kol':'khach'),khoSrc:'main',retCode:'',retQty:it.qty,
+          // [MỚI] đơn KOL: chọn vùng (VN/Thái) + nền tảng (IG/TikTok) — tự đoán từ tên khách nếu có ghi TT/IG/Thái
+          kolRegion:guessKolRegion(g.name),kolPlat:guessKolPlat(g.name)};
         pushMatchedLine(ngLines[type],line);
       });
     }
@@ -6537,7 +6575,14 @@ function renderNgoaiPreview(type){
           <option value="khach" ${l.kind==='khach'?'selected':''}>👤 Khách</option>
           <option value="kol" ${l.kind==='kol'?'selected':''}>⭐ KOL</option>
           <option value="doi" ${l.kind==='doi'?'selected':''}>🔄 Đổi hàng</option>
-        </select>${l.kind==='kol'?`<br><select onchange="ngoaiSetKhoSrc('${type}','${sn}',this.value)" style="font-size:10.5px;padding:3px 6px;margin-top:4px;border-color:var(--honey)">
+        </select>${l.kind==='kol'?`<br><select onchange="ngoaiSetKolField('${type}','${sn}','kolRegion',this.value)" style="font-size:10.5px;padding:3px 6px;margin-top:4px">
+          <option value="VN" ${(l.kolRegion||'VN')==='VN'?'selected':''}>🇻🇳 KOL Việt Nam</option>
+          <option value="Thái" ${l.kolRegion==='Thái'?'selected':''}>🇹🇭 KOL Thái Lan</option>
+        </select><br><select onchange="ngoaiSetKolField('${type}','${sn}','kolPlat',this.value)" style="font-size:10.5px;padding:3px 6px;margin-top:4px;${l.kolPlat?'':'border-color:#E08A8A'}">
+          <option value="" ${l.kolPlat?'':'selected'}>— chọn nền tảng —</option>
+          <option value="Instagram" ${l.kolPlat==='Instagram'?'selected':''}>📸 Instagram</option>
+          <option value="TikTok" ${l.kolPlat==='TikTok'?'selected':''}>🎵 TikTok</option>
+        </select><br><select onchange="ngoaiSetKhoSrc('${type}','${sn}',this.value)" style="font-size:10.5px;padding:3px 6px;margin-top:4px;border-color:var(--honey)">
           <option value="main" ${(l.khoSrc||'main')==='main'?'selected':''}>🗂 Trừ: Quản lý kho</option>
           <option value="loikho" ${l.khoSrc==='loikho'?'selected':''}>🚫 Trừ: Kho hàng lỗi</option>
         </select>`:''}`:''}</td>
@@ -6560,6 +6605,8 @@ function ngoaiToggleUnchecked(type,sn,checked){
 // [SỬA] chọn "Loại đơn" xong render lại preview, để riêng đơn KOL hiện thêm ô chọn trừ kho nào (Quản lý kho / Kho hàng lỗi)
 // [MỚI] khi chuyển sang "Đổi hàng" đảm bảo có sẵn retQty (mặc định = SL đã gửi) để nhân viên chỉ cần chọn đúng sản phẩm lấy về
 function ngoaiSetKind(type,sn,kind){ngLines[type].forEach(l=>{if(l.sn===sn){l.kind=kind;if(kind!=='kol')l.khoSrc='main';if(kind==='doi'&&!l.retQty)l.retQty=l.qty;}});renderNgoaiPreview(type);}
+// [MỚI] đơn KOL: chọn vùng (VN/Thái) hoặc nền tảng (Instagram/TikTok) cho cả mã đơn
+function ngoaiSetKolField(type,sn,field,v){ngLines[type].forEach(l=>{if(l.sn===sn)l[field]=v;});renderNgoaiPreview(type);}
 // riêng đơn KOL: chọn trừ kho chính (Quản lý kho) hay Kho hàng lỗi (mục "Dành cho KOL")
 function ngoaiSetKhoSrc(type,sn,src){ngLines[type].forEach(l=>{if(l.sn===sn)l.khoSrc=src;});stageClear('ng-'+type,true);}
 // [MỚI] chọn sản phẩm + SL dự kiến LẤY VỀ cho đơn Đổi hàng (khác với sản phẩm đã xuất kho gửi khách)
@@ -6581,6 +6628,9 @@ async function ngoaiConfirm(type){
   // sản phẩm vừa gửi đi cho khách). Cảnh báo & bỏ qua các đơn Đổi hàng chưa chọn SP lấy về.
   const missingRet=codes.filter(sn=>{const it=bySn[sn][0];return it.kind==='doi'&&!it.retCode;});
   if(missingRet.length&&!confirm(`${missingRet.length} đơn "Đổi hàng" CHƯA chọn "SP lấy về" (${missingRet.slice(0,6).join(', ')}${missingRet.length>6?'…':''}) — các đơn này sẽ bị BỎ QUA để tránh cộng kho sai sản phẩm sau này. Chọn Huỷ để quay lại chọn, hay OK để tiếp tục bỏ qua chúng?`))return;
+  // [MỚI] Đơn KOL bắt buộc chọn nền tảng (Instagram/TikTok) để vào đúng mục ở trang KOL
+  const missingPlat=codes.filter(sn=>{const it=bySn[sn][0];return it.kind==='kol'&&!it.kolPlat;});
+  if(missingPlat.length){toast(`${missingPlat.length} đơn KOL chưa chọn nền tảng IG/TikTok (${missingPlat.slice(0,4).join(', ')}${missingPlat.length>4?'…':''})`,true);return;}
   let ok=false;showLoad(true);let doneKhach=0,doneKol=0,doneDoi=0,donePending=0;
   try{
     for(const sn of codes){
@@ -6592,7 +6642,7 @@ async function ngoaiConfirm(type){
       const khoSrc=kind==='kol'?(items[0].khoSrc||'main'):'main';
       const useLoiKho=kind==='kol'&&khoSrc==='loikho';
       const shipLabel=NG_LABEL[type];
-      const channel=kind==='kol'?'KOL VN':(kind==='doi'?'Đổi hàng':'Ngoại sàn');
+      const channel=kind==='kol'?regionCh(items[0].kolRegion||'VN',items[0].kolPlat):(kind==='doi'?'Đổi hàng':'Ngoại sàn');
       // [MỚI] đơn bị bỏ tích "Xuất kho ngay?" (chỉ áp dụng kind khách/KOL, đổi hàng luôn xuất kho ngay vì hàng mới
       // đã thật sự rời kho qua GHN) → tạo với status "Chờ xác nhận", CHƯA trừ kho, chờ chọn SP để xuất sau.
       const pending=kind!=='doi'&&ngUnchecked[type].has(sn);
@@ -7482,7 +7532,7 @@ async function addNewProduct(){
 }
 /* ── In tem đơn Thái / Quốc tế (song ngữ, dán ngoài kiện hàng) ── */
 function thaiLabelTag(channel){
-  if(channel==='Thái'||channel==='KOL Thái')return 'ThaiLan';
+  if(isThaiCh(channel))return 'ThaiLan';
   if(channel==='Quốc tế')return 'QuocTe';
   return '';
 }
