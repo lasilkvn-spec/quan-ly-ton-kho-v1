@@ -5784,16 +5784,20 @@ function shColorAlias(temColor){
 // (đúng size + đúng màu) — không đủ dữ liệu thì trả '' để nhân viên duyệt tay, KHÔNG đoán.
 // Thêm sản phẩm khác: thêm 1 dòng vào bảng này.
 const SHOPEE_NAME_RULES=[
-  {label:'Midnight Muse · Sườn xám',when:['midnight muse','suon xam'],kho:['midnight muse','suon xam'],colors:[{word:'den',kho:'den'},{word:'do',kho:'do'}]},
+  {label:'Đầm dài tua rua',when:['suon xam','dam dai'],need:'tua rua',kho:['dam dai tua rua'],colors:[{word:'den',kho:'den'},{word:'trang',kho:'trang'}]},
+  {label:'Midnight Muse · Sườn xám',when:['midnight muse','suon xam'],kho:['midnight muse','suon xam'],skip:'tua rua',colors:[{word:'den',kho:'den'},{word:'do',kho:'do'}]},
 ];
+const shRuleFind=text=>SHOPEE_NAME_RULES.find(r=>r.when.some(w=>text.includes(w))&&(!r.need||text.includes(r.need)));
+// bỏ "thời trang", "trang phục"... để không bị hiểu nhầm là màu Trắng
+const shColorWords=str=>shvNorm(str).replace(/thoi trang|trang phuc|trang nha|trang suc|trang trong/g,' ').split(' ');
 // tách Size (token size chuẩn cuối cùng) + Màu (đen/đỏ) từ 1 đoạn chữ thô, vd "...LASILK, Sườn xám - ĐEN, S"
 function shRuleRead(raw){
-  const rule=SHOPEE_NAME_RULES.find(r=>r.when.some(w=>shvNorm(raw).includes(w)));
+  const rule=shRuleFind(shvNorm(raw));
   if(!rule)return null;
   const toks=String(raw||'').split(/[\s,:;]+/).map(t=>t.trim()).filter(Boolean);
   let size='';
   for(let i=toks.length-1;i>=0;i--){if(sizeRank(toks[i])!==99){size=toks[i].toUpperCase();break;}}
-  const nt=shvNorm(raw).split(' ');
+  const nt=shColorWords(raw);
   const hit=rule.colors.filter(c=>nt.includes(c.word));
   return {rule,size,color:hit.length===1?hit[0]:null};
 }
@@ -5801,13 +5805,13 @@ function shRuleRead(raw){
 function shRuleDisplay(line){
   const rd=shRuleRead((line.prod||'')+', '+(line.variation||''));
   if(!rd||!rd.rule.label)return null;
-  const c=rd.color?(rd.color.word==='den'?'Đen':'Đỏ'):'';
+  const c=rd.color?({den:'Đen',do:'Đỏ',trang:'Trắng'})[rd.color.word]:'';
   return {name:rd.rule.label,variation:[c,rd.size].filter(Boolean).join(',')};
 }
 function shRuleMatch(line){
   const text=shvNorm((line.prod||'')+' '+(line.variation||''));
   const toks=text.split(' ');
-  const rule=SHOPEE_NAME_RULES.find(r=>r.when.some(w=>text.includes(w)));
+  const rule=shRuleFind(text);
   if(!rule)return '';
   let {color:vColor,size}=shParseVar(line.variation);
   const rd=shRuleRead((line.prod||'')+', '+(line.variation||''));
@@ -5815,13 +5819,13 @@ function shRuleMatch(line){
   if(!size)return '';
   // màu: ưu tiên chữ trong ô Phân loại, rồi mới tới tên SP; nếu thấy cả đen lẫn đỏ ở cùng 1 nơi → mập mờ, bỏ
   const pickColor=str=>{
-    const t=shvNorm(str).split(' ');
+    const t=shColorWords(str);
     const hit=rule.colors.filter(c=>t.includes(c.word));
     return hit.length===1?hit[0]:null;
   };
   const col=pickColor(vColor)||pickColor(line.variation)||pickColor(line.prod)||(rd&&rd.color)||null;
   if(!col)return '';
-  let cands=matchPool().filter(p=>rule.kho.some(k=>shvNorm(p.name).includes(k)));
+  let cands=matchPool().filter(p=>rule.kho.some(k=>shvNorm(p.name).includes(k))&&!(rule.skip&&shvNorm(p.name).includes(rule.skip)));
   const bySize=cands.filter(p=>shNorm(p.size)===shNorm(size));
   const hit=bySize.filter(p=>shvNorm(p.color).split(' ').includes(col.kho));
   return hit.length===1?hit[0].code:'';
@@ -6067,7 +6071,7 @@ function shpRecipient(rows){
   return {name:out[0]||'',addr:out.slice(1).join(', ')};
 }
 function shpParseProducts(full){
-  const out=[];const re=/\d+\.\s*(\[[\s\S]*?SL:\s*\d+|(?:MIDNIGHT\s+MUSE|S[ưu][ờo]n\s+x[áa]m)[\s\S]*?SL:\s*\d+)/gi;let m; // [MỚI] nhận thêm dòng không có "[" khi là Midnight Muse / Sườn xám
+  const out=[];const re=/\d+\.\s*(\[[\s\S]*?SL:\s*\d+|(?:MIDNIGHT\s+MUSE|(?:[ĐD][ầa]m\s+)?S[ưu][ờo]n\s+x[áa]m)[\s\S]*?SL:\s*\d+)/gi;let m; // [MỚI] nhận thêm dòng không có "[" khi là Midnight Muse / Sườn xám
   while((m=re.exec(full))){
     const qty=parseInt((m[1].match(/SL:\s*(\d+)/)||[])[1]||'1')||1;
     const s=m[1].replace(/,?\s*SL:\s*\d+\s*$/,'').trim();
@@ -6425,7 +6429,7 @@ function spxOffRecipient(rows){
 function spxSplitProdVar(raw){
   raw=String(raw||'').trim();
   {const rr=shRuleRead(raw); // [MỚI] Midnight Muse / sườn xám: tên dài + "Sườn xám - ĐEN, S" → giữ nguyên tên, biến thể = Màu, Size
-    if(rr&&rr.size&&rr.color)return{prod:raw,variation:(rr.color.word==='den'?'Đen':'Đỏ')+', '+rr.size};}
+    if(rr&&rr.size&&rr.color)return{prod:raw,variation:({den:'Đen',do:'Đỏ',trang:'Trắng'})[rr.color.word]+', '+rr.size};}
   // [SỬA] một số tem bị lỗi font/icon chèn ký tự lạ có dấu ':' vào GIỮA câu (VD icon áo trước tên SP bị
   // đọc thành "(cid:0)" hoặc ký tự khác có ':') khiến lastIndexOf(':') bắt nhầm dấu ':' đó thay vì dấu ':'
   // phân cách size thật ở cuối câu → chỉ coi dấu ':' hợp lệ khi phần sau nó NGẮN (đúng kiểu size/số lượng
@@ -7353,6 +7357,7 @@ const puTok=s=>kgNorm(s).replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boo
 function puSeedCands(sp){
   const nmHit=p=>{const n=' '+puTok(p.name).join(' ')+' ';return sp.name.some(k=>n.includes(' '+k.trim()+' ')||n.includes(' '+k.trim()));};
   let c=allProducts.filter(nmHit);
+  if(sp.grp==='Sườn xám')c=c.filter(p=>!/tua rua/.test(kgNorm(p.name)));
   if(sp.bag)c=c.filter(p=>/tui|bag/.test(kgNorm(p.name)));
   else if(sp.name.includes('gam'))c=c.filter(p=>!/sweet|suon|macaroon|jenni|dream|amber/.test(kgNorm(p.name)));
   return c;
