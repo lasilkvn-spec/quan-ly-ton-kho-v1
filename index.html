@@ -5784,7 +5784,7 @@ function shColorAlias(temColor){
 // (đúng size + đúng màu) — không đủ dữ liệu thì trả '' để nhân viên duyệt tay, KHÔNG đoán.
 // Thêm sản phẩm khác: thêm 1 dòng vào bảng này.
 const SHOPEE_NAME_RULES=[
-  {label:'Đầm dài tua rua',when:['suon xam','dam dai'],need:'tua rua',kho:['dam dai tua rua'],colors:[{word:'den',kho:'den'},{word:'trang',kho:'trang'}]},
+  {label:'Đầm dài tua rua',when:['tua rua'],kho:['dam dai tua rua','dam tua rua dai'],colors:[{word:'den',kho:'den'},{word:'trang',kho:'trang'}]},
   {label:'Midnight Muse · Sườn xám',when:['midnight muse','suon xam'],kho:['midnight muse','suon xam'],skip:'tua rua',colors:[{word:'den',kho:'den'},{word:'do',kho:'do'}]},
 ];
 const shRuleFind=text=>SHOPEE_NAME_RULES.find(r=>r.when.some(w=>text.includes(w))&&(!r.need||text.includes(r.need)));
@@ -5911,7 +5911,7 @@ async function autoSplitSetLines(arr){
 function shMatch(line){
   if(line.skuVar){const p=findProdAny(line.skuVar);if(p)return p.code;}
   if(line.skuProd){const p=findProdAny(line.skuProd);if(p)return p.code;}
-  {const rc=shRuleMatch(line);if(rc)return rc;} // [MỚI] luật tên riêng (vd Midnight Muse / sườn xám đen-đỏ)
+  {const rc=shRuleMatch(line);if(rc||shvNorm((line.prod||'')+' '+(line.variation||'')).includes('tua rua'))return rc;} // [MỚI] luật tên riêng (vd Midnight Muse / sườn xám đen-đỏ)
   const nm=shBracket(line.prod);const {color,size}=shParseVar(line.variation);
   if(!size)return ''; // thiếu Size từ text → không đủ dữ liệu, bắt buộc duyệt tay, không đoán
   // ưu tiên khớp CHÍNH XÁC tên trước (an toàn nhất); chỉ hạ xuống khớp mờ (chứa chuỗi con) nếu không có khớp chính xác nào
