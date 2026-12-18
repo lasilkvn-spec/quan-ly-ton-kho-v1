@@ -1940,8 +1940,9 @@ async function doConfirmPending(code){
     const isKol=KOL_CH.includes(rows[0].channel);
     let li=0;
     for(const r of chks){
-      await postXuat({product_code:r.product_code,quantity:r.quantity,channel:r.channel,ref_type:'order',
-        ref_id:'PEND-'+code+'#'+(li++),is_kol:isKol,note:r.note||('Xác nhận xuất '+code),date:todayStr()});
+      const loi=String(r.note||'').includes('[KHO LỖI]'); // [MỚI] dòng hàng lỗi từ listing Siêu sale → trừ Kho hàng lỗi
+      await postXuat({product_code:r.product_code,quantity:r.quantity,channel:loi?LOI_SALE_BUCKET:r.channel,ref_type:loi?'loi_out':'order',
+        ref_id:(loi?'PEND-LOI-':'PEND-')+code+'#'+(li++),is_kol:isKol,note:r.note||('Xác nhận xuất '+code),date:todayStr()});
     }
     await applyAccessoryOnShip(code,chks,{isKol});
     const ids=chks.map(r=>r.id).filter(v=>v!=null&&v!=='');
@@ -5787,6 +5788,28 @@ const SHOPEE_NAME_RULES=[
   {label:'Đầm dài tua rua',when:['tua rua'],kho:['dam dai tua rua','dam tua rua dai'],colors:[{word:'den',kho:'den'},{word:'trang',kho:'trang'}]},
   {label:'Midnight Muse · Sườn xám',when:['midnight muse','suon xam'],kho:['midnight muse','suon xam'],skip:'tua rua',colors:[{word:'den',kho:'den'},{word:'do',kho:'do'}]},
 ];
+/* [MỚI] Listing Shopee "LÀSILK | SIÊU SALE CUỐI NĂM | SALE OFF 30% CÁC SẢN PHẨM LỖI XƯỚC VẢI NHẸ" = hàng lỗi
+   → khi đơn có tên này, TỰ TRỪ vào KHO HÀNG LỖI (mục "Lỗi không chỉnh được", ref_type='loi_out'), KHÔNG trừ Quản lý kho chính.
+   Thêm listing hàng lỗi khác: thêm 1 mảng cụm từ (không dấu, chữ thường) — dòng nào chứa ĐỦ các cụm trong 1 mảng là hàng lỗi. */
+const LOI_SALE_KEYS=[['sieu sale cuoi nam','loi xuoc vai']];
+const LOI_SALE_BUCKET='Lỗi không chỉnh được';
+function isLoiSaleLine(line){
+  const t=shvNorm(line&&line.prod);
+  return LOI_SALE_KEYS.some(ks=>ks.every(k=>t.includes(k)));
+}
+// Tên SP thật nằm ở "Phân loại hàng" (tên listing chung cho nhiều mã) → dò SP theo tên+màu+size trong phân loại; chỉ nhận khi ra đúng 1 SP, không đoán.
+function shMatchLoiSale(line){
+  const vn=shvNorm(line.variation);if(!vn)return '';
+  const {color,size}=shParseVar(line.variation);if(!size)return '';
+  const byName=matchPool().filter(p=>{const n=shvNorm(p.name);return n&&vn.includes(n);});
+  if(!byName.length)return '';
+  const maxLen=Math.max(...byName.map(p=>shvNorm(p.name).length));
+  const cands=byName.filter(p=>shvNorm(p.name).length===maxLen&&shNorm(p.size)===shNorm(size));
+  let hit=color?cands.filter(p=>shNorm(p.color)===shNorm(color)):[];
+  if(!hit.length)hit=cands.filter(p=>p.color&&vn.includes(shvNorm(p.color)));
+  if(!hit.length&&cands.length===1)hit=cands;
+  return hit.length===1?hit[0].code:'';
+}
 const shRuleFind=text=>SHOPEE_NAME_RULES.find(r=>r.when.some(w=>text.includes(w))&&(!r.need||text.includes(r.need)));
 // bỏ "thời trang", "trang phục"... để không bị hiểu nhầm là màu Trắng
 const shColorWords=str=>shvNorm(str).replace(/thoi trang|trang phuc|trang nha|trang suc|trang trong/g,' ').split(' ');
@@ -5872,6 +5895,7 @@ function shSetOpts(part,cur){
 function shSetPill(l){return l.setPart?`<br><span class="pill" style="background:var(--honey);color:var(--dark);margin-top:3px">🧩 set → ${l.setPart==='ao'?'Áo':'Váy/Quần'}</span>`:'';}
 // [SET] khớp xong mà ra mã SET (đã tách) → thay bằng 2 dòng: 1 Áo + 1 Chân váy/Quần (cùng SL, tiền/COD để ở dòng Áo)
 function pushMatchedLine(arr,line){
+  line.loi=isLoiSaleLine(line);
   line.code=shMatch(line);
   if(line.code)line.code=resolveCode(line.code);
   const kids=setIndex().kids[line.code];
@@ -5911,6 +5935,7 @@ async function autoSplitSetLines(arr){
 function shMatch(line){
   if(line.skuVar){const p=findProdAny(line.skuVar);if(p)return p.code;}
   if(line.skuProd){const p=findProdAny(line.skuProd);if(p)return p.code;}
+  if(line.loi)return shMatchLoiSale(line);
   {const rc=shRuleMatch(line);if(rc||shvNorm((line.prod||'')+' '+(line.variation||'')).includes('tua rua'))return rc;} // [MỚI] luật tên riêng (vd Midnight Muse / sườn xám đen-đỏ)
   const nm=shBracket(line.prod);const {color,size}=shParseVar(line.variation);
   if(!size)return ''; // thiếu Size từ text → không đủ dữ liệu, bắt buộc duyệt tay, không đoán
@@ -6234,7 +6259,7 @@ function renderShopeePreview(){
       const tag=k==='link'?`<span class="pill" style="background:var(--grn-bg);color:var(--grn-fg)">→ gắn vào ${escapeHtml(l.linkTo)}</span>`
         :k==='upd'?'<span class="pill" style="background:var(--blue-bg);color:var(--blue-fg)">cập nhật mã VĐ</span>'
         :k==='pick'?'<span class="pill" style="background:var(--org-bg);color:var(--org-fg)">trùng tên — chọn đơn</span>'
-        :k==='new'?(shopeeUncheckedSN.has(l.sn)?'<span class="pill" style="background:var(--org-bg);color:var(--org-fg)">chờ xác nhận · chưa trừ kho</span>':'<span class="pill" style="background:var(--honey);color:var(--dark)">đơn mới · trừ kho</span>')
+        :k==='new'?(shopeeUncheckedSN.has(l.sn)?'<span class="pill" style="background:var(--org-bg);color:var(--org-fg)">chờ xác nhận · chưa trừ kho</span>':(l.loi?'<span class="pill" style="background:var(--red-bg);color:var(--red-fg)">đơn mới · trừ KHO HÀNG LỖI</span>':'<span class="pill" style="background:var(--honey);color:var(--dark)">đơn mới · trừ kho</span>'))
         :k==='notrack'?'<span class="pill" style="background:var(--bg)">tem không có mã VĐ</span>'
         :k==='same'?'<span class="pill" style="background:var(--bg)">đã có</span>':'';
       const pickSel=k==='pick'?`<select onchange="shopeeLines[${i}].linkTo=this.value;renderShopeePreview()" style="font-size:11px;padding:4px 6px;margin-top:4px"><option value="">— chọn đơn —</option>${(l.cands||[]).map(c=>{const o=allOrders.find(x=>x.order_code===c);return `<option value="${c}">${escapeHtml(c)} · ${escapeHtml((o&&o.address||'').slice(0,40))}</option>`;}).join('')}</select>`:'';
@@ -6308,15 +6333,16 @@ async function shopeeImport(){
       let li=0;
       for(const l of items){
         const p=allProducts.find(x=>x.code===l.code);
-        const note=l.express?`${l.buyer||'Khách'} + hoả tốc ${platform==='TikTok'?'tiktok':'shopee'}`:`Đơn sàn ${platform}${l.date?' · đặt '+l.date:''}`;
+        const note=(l.express?`${l.buyer||'Khách'} + hoả tốc ${platform==='TikTok'?'tiktok':'shopee'}`:`Đơn sàn ${platform}${l.date?' · đặt '+l.date:''}`)+(l.loi?' [KHO LỖI]':'');
         const rows=await POST('orders',{order_code:sn,date:todayStr(),customer_name:l.buyer||'',phone:'',address:l.addr||'',
           product_code:l.code,product_name:p?pname(p):l.code,quantity:l.qty,channel:chanLabel,status,
           tracking_code:tracking,staff:'',note,amount_due:l.price||0,is_paid:true,shipping_fee:0,
           payment_method:platform,ship_method:shipLabel(l.express),sent_date:pending?null:todayStr()}); // [VẤN ĐỀ 2] Đơn Sàn nhảy thẳng "Đã gửi" lúc tạo — trừ khi bị bỏ tích thì chờ xác nhận
         if(rows&&rows[0])allOrders.unshift(rows[0]);
         if(!pending){
-          await postXuat({product_code:l.code,quantity:l.qty,channel:chanLabel,ref_type:'order',
-            ref_id:'SP-'+sn+'#'+(li++),is_kol:false,note,date:todayStr()});
+          // [MỚI] listing "SIÊU SALE CUỐI NĂM … LỖI XƯỚC VẢI NHẸ" → trừ Kho hàng lỗi (loi_out), không đụng kho chính
+          await postXuat({product_code:l.code,quantity:l.qty,channel:l.loi?LOI_SALE_BUCKET:chanLabel,ref_type:l.loi?'loi_out':'order',
+            ref_id:(l.loi?'SP-LOI-':'SP-')+sn+'#'+(li++),is_kol:false,note:l.loi?note+' (trừ Kho hàng lỗi)':note,date:todayStr()});
         }
       }
       if(pending)pendingOrders.add(sn);else{await applyAccessoryOnShip(sn,items,{isKol:false});okOrders.add(sn);}
